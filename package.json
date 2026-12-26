@@ -5,7 +5,8 @@
   "scripts": {
     "sync": "node sync/sync.mjs",
     "dev": "mint dev",
-    "check": "mint broken-links"
+    "check": "mint broken-links",
+    "test": "node --test sync/workflow.test.mjs"
   },
   "devDependencies": {
     "yaml": "^2.5.0"

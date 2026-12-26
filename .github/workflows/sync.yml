@@ -1,11 +1,32 @@
 name: Sync docs
 
+# WHO READS THE TOOL REPOSITORIES (PRDCT-7135). The repository variable DOCS_READER_APP_ID is the
+# switch. Empty, the step « Mint tool-repo token » runs as it always did, with the
+# antasphere-docs-sync App (Contents: read and write, its key also held by every tool
+# repository). Set, the two private repositories (hub, hackathon) are read with the
+# antasphere-docs-reader App, which can only read (Contents: read; its key is the secret
+# DOCS_READER_APP_KEY, held by this repository alone), and Slideless, which is public, with
+# this run's own token. Either way the push to prod at the end is made with this run's own
+# token: no App writes here.
+#
+# WHEN IT RUNS: every 15 minutes, and by hand. No tool repository has to wake it, so none
+# needs a key that writes here. `repository_dispatch` stays for the tool repositories that
+# still send `tool-release`, until their variable DOCS_NOTIFY is off.
+#
+# GitHub's own words on a schedule (read on 26 December 2026): « In a public repository,
+# scheduled workflows are automatically disabled when no repository activity has occurred in
+# 60 days. » A sync that finds nothing new commits nothing, so 60 quiet days switch this
+# schedule off. Where to read it: the Actions tab says so on this workflow, with a button to
+# switch it back on, and `gh api repos/antasphere/docs/actions/workflows/sync.yml --jq .state`
+# answers `disabled_inactivity` instead of `active`. And: « The `schedule` event can be
+# delayed during periods of high loads of GitHub Actions workflow runs. High load times
+# include the start of every hour. », hence minutes off the hour.
 on:
   repository_dispatch:
     types: [tool-release]
   workflow_dispatch:
   schedule:
-    - cron: "17 5 * * *" # daily safety net; no-ops when nothing changed
+    - cron: "7,22,37,52 * * * *" # every 15 minutes; a run that finds nothing new commits nothing
 
 concurrency:
   group: docs-sync
@@ -23,6 +44,7 @@ jobs:
           ref: prod
 
       - name: Mint tool-repo token
+        if: vars.DOCS_READER_APP_ID == ''
         id: app
         uses: actions/create-github-app-token@v1
         with:
@@ -31,11 +53,24 @@ jobs:
           owner: antasphere
           repositories: hub,slideless,hackathon
 
+      # The reader (PRDCT-7135): a token that can read the two private tool repositories and
+      # nothing else. Slideless is public and is read below with this run's own token.
+      - name: Mint the reader's token
+        if: vars.DOCS_READER_APP_ID != ''
+        id: reader
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.DOCS_READER_APP_ID }}
+          private-key: ${{ secrets.DOCS_READER_APP_KEY }}
+          owner: antasphere
+          repositories: hub,hackathon
+
       - uses: actions/checkout@v4
         with:
           repository: antasphere/hub
           ref: prod
-          token: ${{ steps.app.outputs.token }}
+          # The one of the two that was made: the step that did not run has no output.
+          token: ${{ steps.reader.outputs.token || steps.app.outputs.token }}
           path: .tool-checkouts/hub
           fetch-depth: 0
           fetch-tags: true
@@ -44,7 +79,8 @@ jobs:
         with:
           repository: antasphere/slideless
           ref: prod
-          token: ${{ steps.app.outputs.token }}
+          # Public: with the reader switched on, this run's own token is enough to read it.
+          token: ${{ vars.DOCS_READER_APP_ID != '' && github.token || steps.app.outputs.token }}
           path: .tool-checkouts/slideless
           fetch-depth: 0
           fetch-tags: true
@@ -53,7 +89,8 @@ jobs:
         with:
           repository: antasphere/hackathon
           ref: prod
-          token: ${{ steps.app.outputs.token }}
+          # The one of the two that was made: the step that did not run has no output.
+          token: ${{ steps.reader.outputs.token || steps.app.outputs.token }}
           path: .tool-checkouts/hackathon
           fetch-depth: 0
           fetch-tags: true
