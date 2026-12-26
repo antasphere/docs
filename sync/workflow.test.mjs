@@ -94,6 +94,37 @@ test('every tool of the manifest has its checkout, and no key but the two Apps i
   assert.deepEqual(workflow.permissions, { contents: 'write' });
 });
 
+test('no App token reaches anything but the checkout of a tool: the push is the run\'s own', () => {
+  const toolCheckouts = new Set(tools.tools.flatMap((tool) => checkoutOf(tool.repo)));
+  const mints = new Set([...named('Mint tool-repo token'), ...named("Mint the reader's token")]);
+  for (const step of steps) {
+    const whole = JSON.stringify(step);
+    if (toolCheckouts.has(step)) {
+      // The token is the checkout's `with.token` and nothing else of the step.
+      const { token, ...rest } = step.with;
+      assert.match(token, /steps\.(app|reader)\.outputs\.token/);
+      assert.doesNotMatch(JSON.stringify({ ...step, with: rest }), /outputs\.token|secrets\./, whole);
+    } else if (!mints.has(step)) {
+      assert.doesNotMatch(whole, /steps\.(app|reader)\.outputs|secrets\.|github\.token/, whole);
+    }
+  }
+  const [push, ...more] = named('Commit and push');
+  assert.deepEqual(more, []);
+  assert.deepEqual(Object.keys(push).sort(), ['name', 'run']);
+  const pushes = push.run.split('\n').filter((line) => /\bgit push\b/.test(line));
+  assert.deepEqual(
+    pushes.map((line) => line.trim()),
+    ['git push origin prod']
+  );
+  assert.doesNotMatch(push.run, /https?:|x-access-token|\$\{\{/);
+  // Outside its comments, the file names an App's token on the three checkouts and nowhere else.
+  const code = text
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  assert.equal(code.split('outputs.token').length - 1, 5);
+});
+
 test('it runs every 15 minutes off the hour, by hand, and when a tool still wakes it', () => {
   assert.deepEqual(workflow.on.schedule, [{ cron: '7,22,37,52 * * * *' }]);
   assert.ok('workflow_dispatch' in workflow.on);
